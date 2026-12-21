@@ -5,6 +5,7 @@ import kotlin.math.hypot
 
 sealed interface GestureEvent {
     data object Tap : GestureEvent
+    data class Skip(val forward: Boolean) : GestureEvent
     data class Volume(val change: Float) : GestureEvent
     data class Brightness(val change: Float) : GestureEvent
     data class Seek(val fraction: Float) : GestureEvent
@@ -13,7 +14,7 @@ sealed interface GestureEvent {
 }
 
 /** Turns raw touch points into player gestures. Knows nothing about Android or the player. */
-class Gestures(private val slop: Float, private val sideEdge: Float) {
+class Gestures(private val slop: Float, private val sideEdge: Float, private val doubleTapMs: Long) {
     private enum class Mode { IDLE, PENDING, SEEK, VOLUME, BRIGHTNESS, IGNORED }
 
     private var mode = Mode.IDLE
@@ -21,9 +22,13 @@ class Gestures(private val slop: Float, private val sideEdge: Float) {
     private var startY = 0f
     private var width = 1f
     private var height = 1f
+    private var lastTapMs: Long? = null
+    private var secondTap = false
 
-    fun down(x: Float, y: Float, width: Float, height: Float) {
+    fun down(x: Float, y: Float, width: Float, height: Float, timeMs: Long) {
         mode = Mode.PENDING
+        secondTap = lastTapMs?.let { timeMs - it <= doubleTapMs } == true && (x < width / 2) == (startX < this.width / 2)
+        lastTapMs = null
         startX = x
         startY = y
         this.width = width
@@ -40,7 +45,12 @@ class Gestures(private val slop: Float, private val sideEdge: Float) {
         }
     }
 
-    fun up(): GestureEvent? = if (mode == Mode.PENDING) finish(GestureEvent.Tap) else cancel()
+    fun up(timeMs: Long): GestureEvent? {
+        if (mode != Mode.PENDING) return cancel()
+        if (secondTap) return finish(GestureEvent.Skip(forward = startX >= width / 2))
+        lastTapMs = timeMs
+        return finish(GestureEvent.Tap)
+    }
 
     /** A second finger or a system takeover. A running drag still ends, so its UI can clean up. */
     fun cancel(): GestureEvent? = when (mode) {

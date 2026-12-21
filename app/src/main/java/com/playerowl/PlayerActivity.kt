@@ -12,6 +12,7 @@ import android.text.format.DateUtils
 import android.util.Log
 import android.view.MenuItem
 import android.view.MotionEvent
+import android.view.ScaleGestureDetector
 import android.view.SurfaceView
 import android.view.View
 import android.view.ViewConfiguration
@@ -51,6 +52,8 @@ import kotlin.math.roundToInt
 private const val HIDE_CONTROLS_MS = 2500L
 private const val HIDE_HUD_MS = 500L
 private const val TICK_MS = 250L
+private const val SKIP_MS = 10_000L
+private const val PINCH_THRESHOLD = 0.1f // A smaller change in finger distance is just jitter.
 private const val METER_MARGIN_DP = 12
 private const val MIN_BRIGHTNESS = 0.01f // Exactly 0 turns some panels fully off.
 private const val DISABLED_ALPHA = 0.38f
@@ -65,6 +68,7 @@ class PlayerActivity : Activity() {
     private var session: MediaSession? = null
     private lateinit var audio: AudioManager
     private lateinit var gestures: Gestures
+    private lateinit var pinch: ScaleGestureDetector
 
     private lateinit var root: FrameLayout
     private lateinit var surface: SurfaceView
@@ -88,6 +92,7 @@ class PlayerActivity : Activity() {
     private var playlist = emptyList<Uri>()
     private var current = 0
     private var videoSize = VideoSize.UNKNOWN
+    private var fill = false
     private var seekStart: Long? = null
     private var adjustStart: Float? = null
     private var volumeStep = 0
@@ -100,6 +105,7 @@ class PlayerActivity : Activity() {
     }
     private val wantsPlay get() = player.playWhenReady && player.playbackState != Player.STATE_ENDED
     private var controlsShown = false
+    private val singleTap = Runnable { root.performClick() }
     private val hideHud = Runnable {
         for (view in listOf(hud, meter)) {
             view.animate().alpha(0f).setDuration(180).withEndAction { view.visibility = View.GONE }.start()
@@ -171,7 +177,10 @@ class PlayerActivity : Activity() {
         gestures = Gestures(
             ViewConfiguration.get(this).scaledTouchSlop.toFloat(),
             BACK_GESTURE_EDGE_DP * resources.displayMetrics.density,
+            ViewConfiguration.getDoubleTapTimeout().toLong(),
         )
+        pinch = ScaleGestureDetector(this, pinchListener)
+        pinch.isQuickScaleEnabled = false // Its double tap and drag would clash with the double tap to skip.
 
         root = findViewById(R.id.root)
         surface = findViewById(R.id.surface)
@@ -284,6 +293,7 @@ class PlayerActivity : Activity() {
             root.removeCallbacks(tick)
             root.removeCallbacks(hideControls)
             root.removeCallbacks(hideHud)
+            root.removeCallbacks(singleTap)
             player.release()
         }
     }
@@ -294,13 +304,15 @@ class PlayerActivity : Activity() {
     }
 
     private fun onTouch(view: View, event: MotionEvent): Boolean {
+        pinch.onTouchEvent(event)
         val result = when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                gestures.down(event.x, event.y, view.width.toFloat(), view.height.toFloat())
+                root.removeCallbacks(singleTap)
+                gestures.down(event.x, event.y, view.width.toFloat(), view.height.toFloat(), event.eventTime)
                 null
             }
             MotionEvent.ACTION_MOVE -> gestures.move(event.x, event.y)
-            MotionEvent.ACTION_UP -> gestures.up()
+            MotionEvent.ACTION_UP -> gestures.up(event.eventTime)
             MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> gestures.cancel()
             else -> null
         }
@@ -313,7 +325,9 @@ class PlayerActivity : Activity() {
         meterX(event, safeLeft + margin, root.width - safeRight - margin, meter.layoutParams.width.toFloat())
             ?.let { meter.translationX = it }
         when (event) {
-            GestureEvent.Tap -> root.performClick()
+            // Waits for a possible second tap, so a skip does not flash the controls.
+            GestureEvent.Tap -> root.postDelayed(singleTap, ViewConfiguration.getDoubleTapTimeout().toLong())
+            is GestureEvent.Skip -> skip(if (event.forward) SKIP_MS else -SKIP_MS)
             is GestureEvent.Volume -> changeVolume(event.change)
             is GestureEvent.Brightness -> changeBrightness(event.change)
             is GestureEvent.Seek -> scrub(event.fraction)
@@ -466,6 +480,17 @@ class PlayerActivity : Activity() {
             player.setScrubbingModeEnabled(true)
         }
         val target = seekTarget(start, fraction, player.duration.coerceAtLeast(0))
+        seekWithHud(start, target)
+    }
+
+    private fun skip(deltaMs: Long) {
+        if (!player.isCurrentMediaItemSeekable) return // As in scrub.
+        val start = player.currentPosition
+        seekWithHud(start, skipTarget(start, deltaMs, player.duration.coerceAtLeast(0)))
+        scheduleHudHide()
+    }
+
+    private fun seekWithHud(start: Long, target: Long) {
         player.seekTo(target)
         val delta = target - start
         hudTitle.text = "${if (delta < 0) "−" else "+"}${formatTime(abs(delta))}"
@@ -534,8 +559,20 @@ class PlayerActivity : Activity() {
         setControlsVisible(true)
     }
 
+    private val pinchListener = object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+        // Returning false keeps scaleFactor relative to the start of the pinch.
+        override fun onScale(detector: ScaleGestureDetector): Boolean {
+            if (abs(detector.scaleFactor - 1) > PINCH_THRESHOLD) {
+                fill = detector.scaleFactor > 1
+                fitVideo()
+            }
+            return false
+        }
+    }
+
     private fun fitVideo() {
-        val (w, h) = fitInside(videoSize.width, videoSize.height, videoSize.pixelWidthHeightRatio, root.width, root.height)
+        val (w, h) =
+            videoBox(videoSize.width, videoSize.height, videoSize.pixelWidthHeightRatio, root.width, root.height, fill)
         val params = surface.layoutParams
         if (params.width != w || params.height != h) {
             params.width = w

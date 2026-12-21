@@ -20,6 +20,10 @@
 | Gesture | Action |
 |:---|:---|
 | Single tap | Show or hide the controls |
+| Double tap on the right | Skip 10 seconds ahead |
+| Double tap on the left | Skip 10 seconds back |
+| Pinch out | Fill the screen, cutting off the edges that do not fit |
+| Pinch in | Fit the whole picture on the screen |
 | Swipe up or down on the right | Volume |
 | Swipe up or down on the left | Brightness |
 | Drag left or right, starting away from the side edges | Seek |

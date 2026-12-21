@@ -25,6 +25,17 @@ class PlayerMathTest {
         assertEquals(0L, seekTarget(5_000L, -1f, 0L))
     }
 
+    @Test fun `skip moves by its step and stops at both ends`() {
+        assertEquals(70_000L, skipTarget(60_000L, 10_000L, 3_600_000L))
+        assertEquals(0L, skipTarget(4_000L, -10_000L, 3_600_000L))
+        assertEquals(3_600_000L, skipTarget(3_595_000L, 10_000L, 3_600_000L))
+    }
+
+    @Test fun `unknown duration still skips, not before the start`() {
+        assertEquals(15_000L, skipTarget(5_000L, 10_000L, 0L))
+        assertEquals(0L, skipTarget(5_000L, -10_000L, 0L))
+    }
+
     @Test fun `level adds change and clamps at both ends`() {
         assertEquals(0.7f, adjustLevel(0.5f, 0.2f), 0.0001f)
         assertEquals(1f, adjustLevel(0.9f, 0.5f), 0f)
@@ -32,19 +43,31 @@ class PlayerMathTest {
     }
 
     @Test fun `wide video letterboxes in a tall box`() {
-        assertEquals(1000 to 500, fitInside(1920, 960, 1f, 1000, 2000))
+        assertEquals(1000 to 500, videoBox(1920, 960, 1f, 1000, 2000, fill = false))
     }
 
     @Test fun `tall video pillarboxes in a wide box`() {
-        assertEquals(500 to 1000, fitInside(960, 1920, 1f, 2000, 1000))
+        assertEquals(500 to 1000, videoBox(960, 1920, 1f, 2000, 1000, fill = false))
     }
 
     @Test fun `pixel aspect ratio widens the video`() {
-        assertEquals(1000 to 500, fitInside(1000, 1000, 2f, 1000, 1000))
+        assertEquals(1000 to 500, videoBox(1000, 1000, 2f, 1000, 1000, fill = false))
     }
 
     @Test fun `unknown video size fills the box`() {
-        assertEquals(1000 to 500, fitInside(0, 0, 1f, 1000, 500))
+        assertEquals(1000 to 500, videoBox(0, 0, 1f, 1000, 500, fill = false))
+    }
+
+    @Test fun `fill covers a wide box with a squarish video`() {
+        assertEquals(2000 to 1500, videoBox(640, 480, 1f, 2000, 1000, fill = true))
+    }
+
+    @Test fun `fill covers a tall box with a wide video`() {
+        assertEquals(4000 to 2000, videoBox(1920, 960, 1f, 1000, 2000, fill = true))
+    }
+
+    @Test fun `fill with an unknown video size fills the box`() {
+        assertEquals(1000 to 500, videoBox(0, 0, 1f, 1000, 500, fill = true))
     }
 
     @Test fun `volume swiped on the right puts its meter at the left edge`() {

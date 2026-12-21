@@ -12,6 +12,9 @@ fun seekTarget(startMs: Long, fraction: Float, durationMs: Long): Long {
     return (startMs + (fraction * span).toLong()).coerceIn(0, durationMs)
 }
 
+fun skipTarget(startMs: Long, deltaMs: Long, durationMs: Long): Long =
+    (startMs + deltaMs).coerceIn(0, if (durationMs > 0) durationMs else Long.MAX_VALUE)
+
 fun adjustLevel(start: Float, change: Float): Float = (start + change).coerceIn(0f, 1f)
 
 /** Meter position from the left of the screen. It hugs the edge opposite the swiping thumb, so the thumb never covers it. */
@@ -21,10 +24,11 @@ fun meterX(event: GestureEvent, leftEdge: Float, rightEdge: Float, meterWidth: F
     else -> null
 }
 
-fun fitInside(videoW: Int, videoH: Int, pixelRatio: Float, boxW: Int, boxH: Int): Pair<Int, Int> {
+/** Video size in its own shape: the whole picture inside the box, or with [fill] the box covered and the overflow cut off. */
+fun videoBox(videoW: Int, videoH: Int, pixelRatio: Float, boxW: Int, boxH: Int, fill: Boolean): Pair<Int, Int> {
     if (videoW <= 0 || videoH <= 0) return boxW to boxH
     val ratio = videoW * pixelRatio / videoH
-    return if (ratio > boxW.toFloat() / boxH) boxW to (boxW / ratio).roundToInt()
+    return if ((ratio > boxW.toFloat() / boxH) != fill) boxW to (boxW / ratio).roundToInt()
     else (boxH * ratio).roundToInt() to boxH
 }
 
